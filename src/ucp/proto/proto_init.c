@@ -279,8 +279,8 @@ ucp_proto_buffer_copy_factor_id(ucs_memory_type_t local_mem_type,
                                 ucs_memory_type_t remote_mem_type,
                                 uct_ep_operation_t memtype_op, int is_local)
 {
-    int h2h = UCP_MEM_IS_HOST(local_mem_type) &&
-              UCP_MEM_IS_HOST(remote_mem_type);
+    int h2h = UCP_MEM_IS_ACCESSIBLE_FROM_CPU(local_mem_type) &&
+              UCP_MEM_IS_ACCESSIBLE_FROM_CPU(remote_mem_type);
 
     /* RNDV mtype protocols which do async copy set ZCOPY as `memtype_op`
      * while eager procols that imply blocking copy set SHORT */

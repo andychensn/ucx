@@ -1354,6 +1354,9 @@ ucs_status_t uct_ib_md_open_common(uct_ib_md_t *md,
                                       UCS_MEMORY_TYPE_GAUDI);
         uct_ib_check_gpudirect_driver(md, "/dev/hl0", UCS_MEMORY_TYPE_GAUDI);
 
+        /* Check for SambaNova RDU P2P RDMA (BAR2 VA via ATR mapping) */
+        uct_ib_check_gpudirect_driver(md, "/dev/rdu", UCS_MEMORY_TYPE_RDU);
+
         /* Check for dma-buf support */
         uct_ib_md_check_dmabuf(md);
     }

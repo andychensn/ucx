@@ -19,7 +19,8 @@ BEGIN_C_DECLS
  */
 #define UCS_MEMORY_TYPES_CPU_ACCESSIBLE \
     (UCS_BIT(UCS_MEMORY_TYPE_HOST) | UCS_BIT(UCS_MEMORY_TYPE_ROCM_MANAGED) | \
-     UCS_BIT(UCS_MEMORY_TYPE_ZE_HOST) | UCS_BIT(UCS_MEMORY_TYPE_ZE_MANAGED))
+     UCS_BIT(UCS_MEMORY_TYPE_ZE_HOST) | UCS_BIT(UCS_MEMORY_TYPE_ZE_MANAGED) | \
+     UCS_BIT(UCS_MEMORY_TYPE_RDU))
 
 
 /**
@@ -46,6 +47,7 @@ typedef enum ucs_memory_type {
     UCS_MEMORY_TYPE_ZE_DEVICE,     /**< Intel ZE memory (USM device) */
     UCS_MEMORY_TYPE_ZE_MANAGED,    /**< Intel ZE managed memory (USM shared) */
     UCS_MEMORY_TYPE_GAUDI,         /**< HabanaLabs Gaudi memory */
+    UCS_MEMORY_TYPE_RDU,           /**< SambaNova RDU HBM (BAR2 via ATR mapping) */
     UCS_MEMORY_TYPE_LAST,
     UCS_MEMORY_TYPE_UNKNOWN = UCS_MEMORY_TYPE_LAST
 } ucs_memory_type_t;
