@@ -39,6 +39,33 @@ static ucs_config_field_t uct_rdu_md_config_table[] = {
     {NULL}
 };
 
+/* ---- PCIe BDF parsing for sys_device resolution -------------------------- */
+
+/*
+ * Parse a sysfs PCIe path's BDF (basename "DDDD:bb:dd.f") into ucs_sys_bus_id_t.
+ * rdu_get_pcie_path() returns paths of the form
+ *   /sys/bus/pci/devices/0000:23:00.0
+ * so we read the last path component and sscanf it.
+ */
+static ucs_status_t uct_rdu_parse_bdf(const char *path, ucs_sys_bus_id_t *bus_id)
+{
+    const char *bdf = strrchr(path, '/');
+    unsigned    domain, bus, slot, function;
+
+    if (bdf == NULL) {
+        return UCS_ERR_INVALID_PARAM;
+    }
+    bdf++; /* skip '/' */
+    if (sscanf(bdf, "%x:%x:%x.%x", &domain, &bus, &slot, &function) != 4) {
+        return UCS_ERR_INVALID_PARAM;
+    }
+    bus_id->domain   = (uint16_t)domain;
+    bus_id->bus      = (uint8_t)bus;
+    bus_id->slot     = (uint8_t)slot;
+    bus_id->function = (uint8_t)function;
+    return UCS_OK;
+}
+
 /* ---- PCIe topology: pick closest IB device to a given RDU --------------- */
 
 /*
@@ -109,6 +136,22 @@ static ucs_status_t uct_rdu_open_pd_for_rdu(uct_rdu_md_t *md, uint32_t rdu_id)
         rdu_path[0] = '\0';
     }
 
+    /* Resolve RDU's sys_dev once, here, while we have rdu_path. UCP's lane
+     * scorer reads this back via mem_query so it can compute mem<->NIC
+     * distance and pick the right rail per registered RDU buffer.  Without
+     * this, mem_query returns UNKNOWN, all rails score equally, and UCP
+     * funnels every endpoint onto the first NIC. */
+    if (rdu_path[0] != '\0') {
+        ucs_sys_bus_id_t bus_id;
+        if (uct_rdu_parse_bdf(rdu_path, &bus_id) == UCS_OK) {
+            ucs_status_t st = ucs_topo_find_device_by_bus_id(&bus_id,
+                                                             &md->sys_dev[rdu_id]);
+            if (st != UCS_OK) {
+                md->sys_dev[rdu_id] = UCS_SYS_DEVICE_ID_UNKNOWN;
+            }
+        }
+    }
+
     int                  num_devs;
     struct ibv_device  **devlist = ibv_get_device_list(&num_devs);
     if (!devlist || num_devs == 0) {
@@ -174,8 +217,9 @@ static ucs_status_t uct_rdu_open_pd_for_rdu(uct_rdu_md_t *md, uint32_t rdu_id)
         return UCS_ERR_NO_RESOURCE;
     }
 
-    ucs_info("rdu_md: rdu%u → HCA %s (dist %d, stripe %d/%d)",
-             rdu_id, ibv_get_device_name(chosen), min_dist, idx, num_nearest);
+    ucs_info("rdu_md: rdu%u → HCA %s (dist %d, stripe %d/%d) sys_dev=%u",
+             rdu_id, ibv_get_device_name(chosen), min_dist, idx, num_nearest,
+             md->sys_dev[rdu_id]);
 
     md->ctx[rdu_id] = ctx;
     md->pd[rdu_id]  = pd;
@@ -256,25 +300,31 @@ uct_rdu_md_detect_memory_type(uct_md_h md, const void *address, size_t length,
 }
 
 static ucs_status_t
-uct_rdu_mem_query(uct_md_h md, const void *address, size_t length,
+uct_rdu_mem_query(uct_md_h uct_md, const void *address, size_t length,
                   uct_md_mem_attr_t *mem_attr)
 {
-    uint32_t rdu_id;
-    uint64_t dev_addr;
+    uct_rdu_md_t    *md = ucs_derived_of(uct_md, uct_rdu_md_t);
+    uint32_t         rdu_id;
+    uint64_t         dev_addr;
+    ucs_sys_device_t sys_dev;
 
     if (rdu_detect(address, &rdu_id, &dev_addr) != 0) {
         return UCS_ERR_INVALID_ADDR;
     }
 
-    /* Populate memtype cache so future lookups return RDU without slowpath */
-    ucs_memtype_cache_update(address, length, UCS_MEMORY_TYPE_RDU,
-                             UCS_SYS_DEVICE_ID_UNKNOWN);
+    sys_dev = (rdu_id < UCT_RDU_MAX_RDUS) ? md->sys_dev[rdu_id]
+                                          : UCS_SYS_DEVICE_ID_UNKNOWN;
+
+    /* Populate memtype cache so future lookups return RDU without slowpath.
+     * Caching the RDU's sys_dev here is what lets UCP's lane scorer compute
+     * mem<->NIC distance per buffer and pick the right rail. */
+    ucs_memtype_cache_update(address, length, UCS_MEMORY_TYPE_RDU, sys_dev);
 
     if (mem_attr->field_mask & UCT_MD_MEM_ATTR_FIELD_MEM_TYPE) {
         mem_attr->mem_type = UCS_MEMORY_TYPE_RDU;
     }
     if (mem_attr->field_mask & UCT_MD_MEM_ATTR_FIELD_SYS_DEV) {
-        mem_attr->sys_dev = UCS_SYS_DEVICE_ID_UNKNOWN;
+        mem_attr->sys_dev = sys_dev;
     }
     if (mem_attr->field_mask & UCT_MD_MEM_ATTR_FIELD_BASE_ADDRESS) {
         mem_attr->base_address = (void *)address;
@@ -375,6 +425,11 @@ uct_rdu_md_open(uct_component_t *component, const char *md_name,
 
     md->super.ops       = &uct_rdu_md_ops;
     md->super.component = &uct_rdu_component;
+
+    /* ucs_calloc zeroes, but UNKNOWN==UINT8_MAX — explicit init. */
+    for (uint32_t rdu = 0; rdu < UCT_RDU_MAX_RDUS; rdu++) {
+        md->sys_dev[rdu] = UCS_SYS_DEVICE_ID_UNKNOWN;
+    }
 
     /*
      * Eagerly open PDs for any RDU already initialized by the caller's

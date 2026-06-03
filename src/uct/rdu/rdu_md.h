@@ -7,6 +7,7 @@
 #define UCT_RDU_MD_H
 
 #include <uct/base/uct_md.h>
+#include <ucs/sys/topo/base/topo.h>
 #include <infiniband/verbs.h>
 
 extern uct_component_t uct_rdu_component;
@@ -28,8 +29,11 @@ typedef struct uct_rdu_memh {
  */
 typedef struct uct_rdu_md {
     struct uct_md        super;
-    struct ibv_context  *ctx[UCT_RDU_MAX_RDUS];   /* IB context per RDU */
-    struct ibv_pd       *pd[UCT_RDU_MAX_RDUS];    /* PD per RDU */
+    struct ibv_context  *ctx[UCT_RDU_MAX_RDUS];     /* IB context per RDU */
+    struct ibv_pd       *pd[UCT_RDU_MAX_RDUS];      /* PD per RDU */
+    ucs_sys_device_t     sys_dev[UCT_RDU_MAX_RDUS]; /* RDU PCIe sys_dev for UCP
+                                                       lane scoring; UNKNOWN
+                                                       if BDF resolution failed */
 } uct_rdu_md_t;
 
 /**
